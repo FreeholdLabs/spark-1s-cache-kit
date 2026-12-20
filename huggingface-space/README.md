@@ -6,7 +6,7 @@ colorTo: indigo
 sdk: static
 pinned: false
 license: mit
-short_description: Interactive memory, KV pool, and warm-cache TTFT planner for 1x & 2x NVIDIA DGX Spark (GB10).
+short_description: Memory, KV pool & TTFT planner for 1x/2x DGX Spark (GB10)
 ---
 
 # DGX Spark KV-Cache & Memory Fit Calculator
