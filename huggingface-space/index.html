@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DGX Spark KV-Cache &amp; Memory Fit Calculator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #131823;
+      --border: #232c3d;
+      --text: #e6ecf5;
+      --muted: #8b98b1;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap {
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 28px 20px 48px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.75rem;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      margin: 0 0 24px;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1.15fr;
+      gap: 20px;
+    }
+    @media (max-width: 780px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card h2 {
+      margin: 0 0 16px;
+      font-size: 1rem;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    label {
+      display: block;
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin: 12px 0 6px;
+    }
+    select, input[type="range"] {
+      width: 100%;
+    }
+    select {
+      background: #0d121b;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-family: inherit;
+      font-size: 0.9rem;
+    }
+    .row-between {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.85rem;
+    }
+    .mono {
+      font-family: "JetBrains Mono", monospace;
+    }
+    .bar-wrap {
+      margin: 10px 0 16px;
+    }
+    .bar-track {
+      height: 14px;
+      border-radius: 999px;
+      background: #0d121b;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      display: flex;
+    }
+    .seg-weights { background: #6366f1; }
+    .seg-kv { background: #38bdf8; }
+    .seg-vision { background: #a855f7; }
+    .seg-overhead { background: #475569; }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+    .dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 5px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .b-ok { background: rgba(34,197,94,0.16); color: var(--ok); }
+    .b-warn { background: rgba(245,158,11,0.16); color: var(--warn); }
+    .b-bad { background: rgba(239,68,68,0.16); color: var(--bad); }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .stat {
+      background: #0d121b;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .stat .k {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .stat .v {
+      font-size: 1.3rem;
+      font-weight: 700;
+      margin-top: 4px;
+    }
+    pre {
+      background: #0d121b;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 0.8rem;
+      color: #cbd5e1;
+      margin: 14px 0 0;
+    }
+    .note {
+      margin-top: 14px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>DGX Spark KV-Cache &amp; Memory Fit Calculator</h1>
+    <p class="sub">
+      Estimate per-Spark unified-memory headroom, <code>memguard</code> safety margin, and cold vs. warm KV-cached TTFT on 1&times; or 2&times; NVIDIA DGX Spark (123 GiB usable RAM per box).
+    </p>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Configuration</h2>
+
+        <label for="preset">Model &amp; Engine Preset</label>
+        <select id="preset">
+          <option value="dsv41_tp2">DeepSeek-V4.1-Flash-1214 (EXL3 2.9bpw, 2&times; Spark TP=2)</option>
+          <option value="dsv41_derisked">DeepSeek-V4.1-Flash-1214-DERISKED (EXL3 2.9bpw, 2&times; Spark TP=2)</option>
+          <option value="qwen4_1x">Qwen4-35B-A3B-FP8 + DFlash2 (1&times; Spark)</option>
+          <option value="glm53_tp2">GLM-5.3-Flash (EXL3 4bpw, 2&times; Spark TP=2)</option>
+        </select>
+
+        <label for="pool">
+          <div class="row-between">
+            <span>Shared KV Pool (<code>POOL_TOKENS</code>)</span>
+            <span class="mono" id="poolVal">1,572,864</span>
+          </div>
+        </label>
+        <input id="pool" type="range" min="262144" max="2097152" step="262144" value="1572864" />
+
+        <label for="chatLen">
+          <div class="row-between">
+            <span>Conversation Length (tokens)</span>
+            <span class="mono" id="chatLenVal">145,000</span>
+          </div>
+        </label>
+        <input id="chatLen" type="range" min="8000" max="512000" step="8000" value="145000" />
+
+        <label for="sessRam">
+          <div class="row-between">
+            <span>Host Session Cache RAM (<code>SESSION_RAM_MIB</code>)</span>
+            <span class="mono" id="sessRamVal">512 MiB</span>
+          </div>
+        </label>
+        <input id="sessRam" type="range" min="0" max="2048" step="128" value="512" />
+
+        <label for="vision">Vision Sidecar Placement</label>
+        <select id="vision">
+          <option value="worker">Worker Spark (VISION_ON_WORKER=1 — recommended for TP=2)</option>
+          <option value="head">Head Spark (VISION_ON_WORKER=0)</option>
+          <option value="off">Disabled (VISION=0)</option>
+        </select>
+      </div>
+
+      <div class="card">
+        <h2>Memory &amp; Speed Forecast</h2>
+
+        <div class="row-between">
+          <strong>Head Spark (Rank 0)</strong>
+          <span id="headBadge" class="badge b-ok">SAFE</span>
+        </div>
+        <div class="bar-wrap">
+          <div class="bar-track" id="headBar"></div>
+          <div class="row-between mono" style="margin-top:4px;font-size:0.78rem;">
+            <span id="headUsed"></span>
+            <span id="headFree"></span>
+          </div>
+        </div>
+
+        <div id="workerSection">
+          <div class="row-between">
+            <strong>Worker Spark (Rank 1)</strong>
+            <span id="workerBadge" class="badge b-ok">SAFE</span>
+          </div>
+          <div class="bar-wrap">
+            <div class="bar-track" id="workerBar"></div>
+            <div class="row-between mono" style="margin-top:4px;font-size:0.78rem;">
+              <span id="workerUsed"></span>
+              <span id="workerFree"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="legend">
+          <span><i class="dot seg-weights"></i>Weights</span>
+          <span><i class="dot seg-kv"></i>KV Pool</span>
+          <span><i class="dot seg-vision"></i>Vision Sidecar</span>
+          <span><i class="dot seg-overhead"></i>OS + CUDA Graphs + Session RAM</span>
+        </div>
+
+        <div class="stat-grid">
+          <div class="stat">
+            <div class="k">Cold Prefill TTFT (cached=0)</div>
+            <div class="v mono" id="coldTtft" style="color:var(--warn)">—</div>
+          </div>
+          <div class="stat">
+            <div class="k">Warm Cached TTFT (99%+ hit)</div>
+            <div class="v mono" id="warmTtft" style="color:var(--ok)">—</div>
+          </div>
+        </div>
+
+        <pre class="mono" id="snippet"></pre>
+        <p class="note">
+          Estimates use empirical GB10 unified-memory measurements (123 GiB Linux usable RAM, <code>memguard</code> floor 2.0 GiB). Always verify final post-boot <code>MemAvailable</code> on your own host.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TOTAL_GIB = 123.0;
+    const PRESETS = {
+      dsv41_tp2: {
+        name: "DeepSeek-V4.1-Flash-1214 (EXL3 2.9bpw)",
+        tp: 2,
+        weightsPerRank: 99.3,
+        kvBytesPerTok: 1790,
+        visionGib: 2.6,
+        headOsGraphGib: 13.4,
+        workerOsGraphGib: 12.1,
+        prefillTokPerSec: 2350,
+        warmTtftSec: 1.15,
+        derisked: 0
+      },
+      dsv41_derisked: {
+        name: "DeepSeek-V4.1-Flash-1214-DERISKED (EXL3 2.9bpw)",
+        tp: 2,
+        weightsPerRank: 99.3,
+        kvBytesPerTok: 1790,
+        visionGib: 2.6,
+        headOsGraphGib: 13.4,
+        workerOsGraphGib: 12.1,
+        prefillTokPerSec: 2350,
+        warmTtftSec: 1.15,
+        derisked: 1
+      },
+      qwen4_1x: {
+        name: "Qwen4-35B-A3B-FP8 + DFlash2",
+        tp: 1,
+        weightsPerRank: 34.0,
+        kvBytesPerTok: 15175,
+        visionGib: 0.9,
+        headOsGraphGib: 9.5,
+        workerOsGraphGib: 0,
+        prefillTokPerSec: 5050,
+        warmTtftSec: 0.45,
+        derisked: 0
+      },
+      glm53_tp2: {
+        name: "GLM-5.3-Flash (EXL3 4bpw)",
+        tp: 2,
+        weightsPerRank: 93.0,
+        kvBytesPerTok: 2800,
+        visionGib: 0.0,
+        headOsGraphGib: 14.0,
+        workerOsGraphGib: 12.5,
+        prefillTokPerSec: 1920,
+        warmTtftSec: 0.90,
+        derisked: 0
+      }
+    };
+
+    const els = {
+      preset: document.getElementById("preset"),
+      pool: document.getElementById("pool"),
+      poolVal: document.getElementById("poolVal"),
+      chatLen: document.getElementById("chatLen"),
+      chatLenVal: document.getElementById("chatLenVal"),
+      sessRam: document.getElementById("sessRam"),
+      sessRamVal: document.getElementById("sessRamVal"),
+      vision: document.getElementById("vision"),
+      headBar: document.getElementById("headBar"),
+      headUsed: document.getElementById("headUsed"),
+      headFree: document.getElementById("headFree"),
+      headBadge: document.getElementById("headBadge"),
+      workerSection: document.getElementById("workerSection"),
+      workerBar: document.getElementById("workerBar"),
+      workerUsed: document.getElementById("workerUsed"),
+      workerFree: document.getElementById("workerFree"),
+      workerBadge: document.getElementById("workerBadge"),
+      coldTtft: document.getElementById("coldTtft"),
+      warmTtft: document.getElementById("warmTtft"),
+      snippet: document.getElementById("snippet")
+    };
+
+    function badgeFor(freeGib) {
+      if (freeGib >= 4.5) return ["SAFE (" + freeGib.toFixed(1) + " GiB free)", "badge b-ok"];
+      if (freeGib >= 2.5) return ["TIGHT (" + freeGib.toFixed(1) + " GiB free)", "badge b-warn"];
+      return ["OOM RISK (" + freeGib.toFixed(1) + " GiB)", "badge b-bad"];
+    }
+
+    function renderBar(el, w, kv, vis, ovh) {
+      const pct = (g) => Math.max(0, Math.min(100, (g / TOTAL_GIB) * 100)).toFixed(2) + "%";
+      el.innerHTML =
+        `<div class="seg-weights" style="width:${pct(w)}"></div>` +
+        `<div class="seg-kv" style="width:${pct(kv)}"></div>` +
+        `<div class="seg-vision" style="width:${pct(vis)}"></div>` +
+        `<div class="seg-overhead" style="width:${pct(ovh)}"></div>`;
+    }
+
+    function update() {
+      const p = PRESETS[els.preset.value];
+      const poolTok = Number(els.pool.value);
+      const chatTok = Number(els.chatLen.value);
+      const sessMib = Number(els.sessRam.value);
+      const visMode = els.vision.value;
+
+      els.poolVal.textContent = poolTok.toLocaleString();
+      els.chatLenVal.textContent = chatTok.toLocaleString();
+      els.sessRamVal.textContent = sessMib + " MiB";
+
+      const kvGib = (poolTok * p.kvBytesPerTok) / (1024 ** 3);
+      const sessGib = sessMib / 1024;
+      const headVis = (visMode === "head" || (p.tp === 1 && visMode !== "off")) ? p.visionGib : 0;
+      const workerVis = (p.tp === 2 && visMode === "worker") ? p.visionGib : 0;
+
+      const headOvh = p.headOsGraphGib + sessGib;
+      const headUsed = p.weightsPerRank + kvGib + headVis + headOvh;
+      const headFree = TOTAL_GIB - headUsed;
+
+      renderBar(els.headBar, p.weightsPerRank, kvGib, headVis, headOvh);
+      els.headUsed.textContent = `Used: ${headUsed.toFixed(1)} / ${TOTAL_GIB.toFixed(0)} GiB`;
+      els.headFree.textContent = `Avail: ${headFree.toFixed(1)} GiB (KV ${kvGib.toFixed(2)} GiB)`;
+      const [hbTxt, hbCls] = badgeFor(headFree);
+      els.headBadge.textContent = hbTxt;
+      els.headBadge.className = hbCls;
+
+      if (p.tp === 2) {
+        els.workerSection.style.display = "block";
+        const workerOvh = p.workerOsGraphGib + sessGib * 0.5;
+        const workerUsed = p.weightsPerRank + kvGib + workerVis + workerOvh;
+        const workerFree = TOTAL_GIB - workerUsed;
+        renderBar(els.workerBar, p.weightsPerRank, kvGib, workerVis, workerOvh);
+        els.workerUsed.textContent = `Used: ${workerUsed.toFixed(1)} / ${TOTAL_GIB.toFixed(0)} GiB`;
+        els.workerFree.textContent = `Avail: ${workerFree.toFixed(1)} GiB (KV ${kvGib.toFixed(2)} GiB)`;
+        const [wbTxt, wbCls] = badgeFor(workerFree);
+        els.workerBadge.textContent = wbTxt;
+        els.workerBadge.className = wbCls;
+      } else {
+        els.workerSection.style.display = "none";
+      }
+
+      const coldSec = chatTok / p.prefillTokPerSec;
+      const warmSec = p.warmTtftSec + (chatTok > 120000 ? 0.25 : 0);
+      els.coldTtft.textContent = coldSec.toFixed(1) + " s";
+      els.warmTtft.textContent = warmSec.toFixed(2) + " s (" + (coldSec / warmSec).toFixed(0) + "x faster)";
+
+      els.snippet.textContent =
+        `# Recommended scripts/local.sh flags (${p.name})\n` +
+        (p.tp === 2 ? `DERISKED=${p.derisked}\n` : "") +
+        `POOL_TOKENS=${poolTok}\n` +
+        `SESSIONS=1\nSESSION_SLOTS=1\nSESSION_RAM_MIB=${sessMib}\nSESSION_MARKS=1\n` +
+        (p.tp === 2 ? `VISION=${visMode === "off" ? 0 : 1}\nVISION_ON_WORKER=${visMode === "worker" ? 1 : 0}\n` : "") +
+        `# In Open WebUI: set memories.system_context.enable = false`;
+    }
+
+    ["preset", "pool", "chatLen", "sessRam", "vision"].forEach((id) => {
+      els[id].addEventListener("input", update);
+      els[id].addEventListener("change", update);
+    });
+    update();
+  </script>
+</body>
+</html>
