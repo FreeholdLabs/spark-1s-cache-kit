@@ -121,4 +121,4 @@ Released under the **MIT Licence** — see [`LICENSE`](LICENSE).
 
 ---
 
-*Need help deploying a private, locked-down on-premise AI cluster or custom Open WebUI stack for your team? Reach out via [FreeholdLabs on GitHub](https://github.com/FreeholdLabs).*
+*Independent air-gap attestation, custom MCP PII vault connectors, or sovereign enclave deployment: [freeholdlabs.org/advisory](https://freeholdlabs.org/advisory) · `advisory@freeholdlabs.org` (4-field zero-tracker scoping brief; optional PGP key).*
